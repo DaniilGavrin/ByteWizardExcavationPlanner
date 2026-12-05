@@ -27,21 +27,22 @@ final class OverlayRenderer {
     static void render(RenderLevelStageEvent event,ClientLevel level,Plan plan,Scanner scanner,
                        boolean bounds,boolean dig,boolean hazards) {
         var camera=event.getCamera().getPosition();
-        PoseStack pose=event.getPoseStack();
-        if(pose==null) { pose=new PoseStack();pose.mulPose(event.getModelViewMatrix()); }
+        // AFTER_LEVEL supplies a fresh, non-null identity PoseStack in NeoForge 1.21.1.
+        // Its model-view matrix is separate and must be applied explicitly.
+        PoseStack pose=new PoseStack();
+        pose.mulPose(event.getModelViewMatrix());
         var buffers=Minecraft.getInstance().renderBuffers().bufferSource();
         pose.pushPose();
         try {
-            pose.translate(-camera.x,-camera.y,-camera.z);
             VertexConsumer out=buffers.getBuffer(XRAY);
             if(bounds) {
                 Plan.Floor f=plan.active();
-                box(pose,out,new AABB(plan.minX(),f.bottom(),plan.minZ(),plan.maxX()+1,f.top()+1,plan.maxZ()+1),.25f,.75f,1f,1f);
+                box(pose,out,camera,new AABB(plan.minX(),f.bottom(),plan.minZ(),plan.maxX()+1,f.top()+1,plan.maxZ()+1),.25f,.75f,1f,1f);
                 if(plan.selected()>0) {
-                    box(pose,out,new AABB(plan.minX(),f.top()+1,plan.minZ(),plan.maxX()+1,f.top()+1+Plan.GAP,plan.maxZ()+1),.2f,1f,.4f,.7f);
+                    box(pose,out,camera,new AABB(plan.minX(),f.top()+1,plan.minZ(),plan.maxX()+1,f.top()+1+Plan.GAP,plan.maxZ()+1),.2f,1f,.4f,.7f);
                 }
                 if(plan.selected()+1<plan.floors().size()) {
-                    box(pose,out,new AABB(plan.minX(),f.bottom()-Plan.GAP,plan.minZ(),plan.maxX()+1,f.bottom(),plan.maxZ()+1),.2f,1f,.4f,.7f);
+                    box(pose,out,camera,new AABB(plan.minX(),f.bottom()-Plan.GAP,plan.minZ(),plan.maxX()+1,f.bottom(),plan.maxZ()+1),.2f,1f,.4f,.7f);
                 }
             }
             int rendered=0;
@@ -57,7 +58,7 @@ final class OverlayRenderer {
                         double cx=(run.x1()+run.x2()+1)*.5;
                         double dx=cx-camera.x,dy=run.y()+.5-camera.y,dz=run.z()+.5-camera.z;
                         if(dx*dx+dy*dy+dz*dz>128*128) continue;
-                        box(pose,out,new AABB(run.x1()+.02,run.y()+.02,run.z()+.02,
+                        box(pose,out,camera,new AABB(run.x1()+.02,run.y()+.02,run.z()+.02,
                                 run.x2()+.98,run.y()+.98,run.z()+.98),k.r,k.g,k.b,k.a);
                         if(++rendered>=MAX_RUNS) break outer;
                     }
@@ -67,7 +68,8 @@ final class OverlayRenderer {
         } finally { pose.popPose(); }
     }
 
-    private static void box(PoseStack pose,VertexConsumer out,AABB box,float r,float g,float b,float a) {
-        LevelRenderer.renderLineBox(pose,out,box,r,g,b,a);
+    private static void box(PoseStack pose,VertexConsumer out,net.minecraft.world.phys.Vec3 camera,AABB box,float r,float g,float b,float a) {
+        // Subtract camera in double precision before vertex conversion to floats.
+        LevelRenderer.renderLineBox(pose,out,box.move(-camera.x,-camera.y,-camera.z),r,g,b,a);
     }
 }
