@@ -25,7 +25,7 @@ final class OverlayRenderer {
                 .createCompositeState(false));
 
     static void render(RenderLevelStageEvent event,ClientLevel level,Plan plan,Scanner scanner,
-                       boolean bounds,boolean dig,boolean hazards) {
+                       boolean bounds,boolean dig,boolean hazards,java.util.Set<Scanner.Kind> enabled) {
         var camera=event.getCamera().getPosition();
         // AFTER_LEVEL supplies a fresh, non-null identity PoseStack in NeoForge 1.21.1.
         // Its model-view matrix is separate and must be applied explicitly.
@@ -53,7 +53,7 @@ final class OverlayRenderer {
                     if(row==null) continue;
                     for(Scanner.Run run:row.runs()) {
                         var k=run.kind();
-                        if((k==Scanner.Kind.DIG)!=(pass==1)) continue;
+                        if(!enabled.contains(k) || (k==Scanner.Kind.DIG)!=(pass==1)) continue;
                         if(!level.getChunkSource().hasChunk(run.x1()>>4,run.z()>>4)) continue;
                         double cx=(run.x1()+run.x2()+1)*.5;
                         double dx=cx-camera.x,dy=run.y()+.5-camera.y,dz=run.z()+.5-camera.z;

@@ -21,6 +21,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.EnumSet;
+import net.minecraft.client.KeyMapping;
+import com.mojang.blaze3d.platform.InputConstants;
+import org.lwjgl.glfw.GLFW;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
 
@@ -32,11 +38,52 @@ public final class PlannerClient {
     private static boolean loadFailed;
     private static boolean visible=true, dig=true, hazards=true, bounds=true;
     private static final Scanner scanner=new Scanner();
+    private static final EnumSet<Scanner.Kind> enabled=EnumSet.allOf(Scanner.Kind.class);
+    private static boolean openRequested;
+    private static final KeyMapping OPEN=new KeyMapping("key.bwep.open",KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_F8,"key.categories.bwep");
+
+    @EventBusSubscriber(modid=ExcavationPlanner.MODID,value=Dist.CLIENT,bus=EventBusSubscriber.Bus.MOD)
+    public static final class Keys {
+        @SubscribeEvent
+        public static void register(RegisterKeyMappingsEvent event) { event.register(OPEN); }
+    }
+
+    static Plan currentPlan() { return plan; }
+    static boolean available() { return file!=null && !loadFailed; }
+    static Scanner.Stats stats() { return scanner.stats(); }
+    static boolean visible() { return visible; }
+    static boolean bounds() { return bounds; }
+    static void toggleVisible() { visible=!visible; }
+    static void toggleBounds() { bounds=!bounds; }
+        static boolean enabled(Scanner.Kind kind) { return enabled.contains(kind) && (kind==Scanner.Kind.DIG?dig:hazards); }
+    static void toggleKind(Scanner.Kind kind) {
+        // Restore a disabled master group without unexpectedly enabling its other categories.
+        if(kind==Scanner.Kind.DIG && !dig) { dig=true;enabled.add(kind);return; }
+        if(kind!=Scanner.Kind.DIG && !hazards) {
+            hazards=true;
+            enabled.removeIf(k->k!=Scanner.Kind.DIG);
+            enabled.add(kind);return;
+        }
+        if(!enabled.remove(kind)) enabled.add(kind);
+    }
+
+    static String applyPlan(Plan next) {
+        refreshWorld();
+        if(!available()) return "World unavailable or project file invalid";
+        try {
+            if(next==null) {
+                Files.deleteIfExists(file);plan=null;scanner.reset(level,null);
+            } else commit(next);
+            return null;
+        } catch(IOException|IllegalArgumentException ex) { return ex.getMessage(); }
+    }
 
     @SubscribeEvent
     public static void register(RegisterClientCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> root=literal("bwep");
-        root.executes(c->say("/bwep create <x1> <z1> <x2> <z2> <bottomY> <height>; add <height>; floor <number>; margin <1-16>; status; toggle; dig; hazards; bounds; clear"));
+        root.executes(c->say("/bwep create <x1> <z1> <x2> <z2> <bottomY> <height>; add <height>; floor <number>; margin <1-16>; status; toggle; dig; hazards; bounds; clear; gui"));
+        root.then(literal("gui").executes(c->{openRequested=true;return 1;}));
         root.then(literal("create").then(argument("x1",IntegerArgumentType.integer())
             .then(argument("z1",IntegerArgumentType.integer())
             .then(argument("x2",IntegerArgumentType.integer())
@@ -127,13 +174,19 @@ public final class PlannerClient {
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         refreshWorld();
-        if(visible && plan!=null && level!=null) scanner.tick(level);
+        var mc=Minecraft.getInstance();
+        while(OPEN.consumeClick()) if(mc.screen==null && mc.level!=null) openRequested=true;
+        if(openRequested) {
+            openRequested=false;
+            if(mc.level!=null) mc.setScreen(new PlannerScreen());
+        }
+        if((visible || mc.screen instanceof PlannerScreen) && plan!=null && level!=null) scanner.tick(level);
     }
 
     @SubscribeEvent
     public static void render(RenderLevelStageEvent event) {
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_LEVEL || !visible || plan==null
                 || level==null || Minecraft.getInstance().level!=level) return;
-        OverlayRenderer.render(event,level,plan,scanner,bounds,dig,hazards);
+        OverlayRenderer.render(event,level,plan,scanner,bounds,dig,hazards,enabled);
     }
 }
